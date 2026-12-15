@@ -52,10 +52,12 @@ GROUP_KEYS: Mapping[str, tuple[str, ...]] = {
         "LOGFIRE_ENVIRONMENT",
         "LOGFIRE_PROJECT_URL",
         "FACTORY_EXECUTION",
+        "FACTORY_SANDBOX_SIGNING_KEY",
     ),
 }
-# Read only by the workflow service; never copied to the gateway's group.
-WORKFLOWS_ONLY_KEYS = ("FACTORY_EXECUTION",)
+# Read only by the workflow service; never copied to the gateway's group. The signing key must stay out of the
+# gateway: whoever holds it can mint sandbox grants for chained tasks.
+WORKFLOWS_ONLY_KEYS = ("FACTORY_EXECUTION", "FACTORY_SANDBOX_SIGNING_KEY")
 
 
 def render_handoff(group_id: str | None = None) -> list[str]:
