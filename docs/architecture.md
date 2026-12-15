@@ -47,6 +47,9 @@ and one of two tool sets (`factory/agents/tools.py`):
   limited to read-only commands such as `git`, `rg` and `cat`, with no output redirection.
 - **Writing** (Implementer): the same plus `edit_file` and `write_file`, and an unrestricted `Shell`.
 
+The agent stack is pinned exactly in `pyproject.toml`: `pydantic-ai-slim` 2.81.0, `pydantic-ai-harness` 0.81.0 and the
+Render SDK (`render`) 1.15.0. Harness is on 0.x releases, so upgrade them together and rerun `make check`.
+
 All agents also carry Pydantic AI Harness capabilities for long runs: `ClearToolResults`, triggered by a Pydantic AI
 `CompactionThreshold` at 120,000 tokens, keeps old tool output from filling the context window, `DetectLoops` notices repeated calls that make no progress, `RepairToolArguments`
 fixes malformed tool-call JSON, and `SpendLimits` stops an agent once a run, repository, or deployment budget is
