@@ -33,3 +33,14 @@ def test_the_settings_module_loads_no_other_factory_modules() -> None:
     code = "import sys, factory.execution; print(sorted(m for m in sys.modules if m.startswith('factory')))"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "['factory', 'factory.execution']"
+
+
+def test_the_workflow_worker_refuses_to_start_with_an_unknown_mode() -> None:
+    import os
+
+    env = {**os.environ, ENV_VAR: "harness"}
+    result = subprocess.run(
+        [sys.executable, "-c", "import factory.workflows.app"], env=env, capture_output=True, text=True, check=False
+    )
+    assert result.returncode != 0
+    assert "FACTORY_EXECUTION='harness' is not one of" in result.stderr
