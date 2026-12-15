@@ -207,3 +207,21 @@ def test_env_groups_copy_workflow_only_settings_to_the_workflows_group_only(tmp_
         ("evg-workflows", "FACTORY_SANDBOX_SIGNING_KEY", "k" * 64),
     ]
     assert not set(WORKFLOWS_ONLY_KEYS) & set(GROUP_KEYS["py-factory-gateway"])
+
+
+def test_env_groups_give_the_gateway_its_own_scoped_key_when_one_is_set(tmp_path: Path) -> None:
+    env = _env_file(tmp_path, ".env", "RENDER_API_KEY=rnd_workflows\nRENDER_GATEWAY_API_KEY=rnd_gateway\n")
+    api = FakeRenderApi(groups={"py-factory-gateway": "evg-gateway", "py-factory-workflows": "evg-workflows"})
+    assert main(["--env-groups", "--env-file", env, "--apply"], api=api) == 0
+    assert ("evg-gateway", "RENDER_API_KEY", "rnd_gateway") in api.writes
+    assert ("evg-workflows", "RENDER_API_KEY", "rnd_workflows") in api.writes
+    assert all(key != "RENDER_GATEWAY_API_KEY" for _, key, _ in api.writes)
+
+
+def test_env_groups_warn_when_the_gateway_shares_the_workflows_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env = _env_file(tmp_path, ".env", "RENDER_API_KEY=rnd_workflows\n")
+    api = FakeRenderApi(groups={"py-factory-gateway": "evg-gateway", "py-factory-workflows": "evg-workflows"})
+    assert main(["--env-groups", "--env-file", env], api=api) == 0
+    assert "Set RENDER_GATEWAY_API_KEY to a scoped key" in capsys.readouterr().out
