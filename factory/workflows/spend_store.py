@@ -9,10 +9,11 @@ PoolProvider = Callable[[], Awaitable[Any]]
 
 
 class LazyPostgresSpendStore:
-    """A `BatchSpendStore` built at import that connects on its first call, once per event loop's pool.
+    """A `BatchSpendStore` that connects on its first call, with one `PostgresSpendStore` per event loop's pool.
 
     The workflows runtime constructs `SpendLimits` with the agents at import, before any task (and any event loop)
-    exists, and its `read`/`accrue` operations run in chained tasks that open their own pool.
+    exists, and its `read`/`accrue` operations run in chained tasks that open their own pool. The in-process modes
+    share it so both paths count spend the same way.
     """
 
     def __init__(self, pool: PoolProvider | None = None, *, table: str = "spend") -> None:
