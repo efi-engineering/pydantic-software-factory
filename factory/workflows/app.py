@@ -11,7 +11,7 @@ from factory.config import get_config
 from factory.execution import startup_settings
 
 if TYPE_CHECKING:
-    from factory.workflows.durable_agents import DurableAgents
+    from factory.workflows.durable_agents import RenderWorkflowsAgents
 
 # Fail the worker at startup, before any task registers, when FACTORY_EXECUTION is invalid or a mode's
 # requirements (the sandbox grant key for harness-workflows) are missing.
@@ -21,7 +21,7 @@ tracing.configure("py-factory-workflows")
 tracing.instrument_workflows(include_content=get_config().telemetry.include_content)
 
 app = Workflows(default_retry=Retry(max_retries=0, wait_duration_ms=5_000, backoff_scaling=1))
-durable_agents: DurableAgents | None = None
+durable_agents: RenderWorkflowsAgents | None = None
 
 
 def activate(ctx: TaskContext) -> AbstractContextManager[None]:

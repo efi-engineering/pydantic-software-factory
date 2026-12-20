@@ -27,7 +27,7 @@ from factory.agents.run import run_agent
 from factory.agents.tools import AgentDeps
 from factory.config_model import SpendSettings
 from factory.events import EventIds
-from factory.workflows.durable_agents import DurableAgents
+from factory.workflows.durable_agents import RenderWorkflowsAgents
 from tests.fakes import RecordingWorkflows
 from tests.test_agents import IMPLEMENTATION, OUTPUTS, TRIAGE_OUTPUT, LocalFactorySandbox, LocalSandbox
 
@@ -92,7 +92,7 @@ class Harness:
             self.sandboxes.append(made)
             return made
 
-        self.durable = DurableAgents(
+        self.durable = RenderWorkflowsAgents(
             self.app,
             signer=self.signer,
             spend=SpendSettings(agent_run_usd=None, repo_day_usd=None, day_usd=Decimal(1000)),

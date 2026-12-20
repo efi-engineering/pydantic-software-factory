@@ -7,8 +7,8 @@ the read-only file tools are `durable=False` and run in the entry task itself.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Generator, Mapping
+from contextlib import ExitStack, contextmanager
 from typing import Annotated, Any, cast
 
 from pydantic import AfterValidator, BaseModel
@@ -48,7 +48,9 @@ def verified_deps_type(signer: GrantSigner) -> Any:
     return Annotated[AgentDeps, AfterValidator(verified)]
 
 
-class DurableAgents:
+class RenderWorkflowsAgents:
+    """The agents, each with its own `RenderWorkflows` on the worker's app, and the grants their runs carry."""
+
     def __init__(
         self,
         app: Workflows,
@@ -92,17 +94,25 @@ class DurableAgents:
     def grant(self, *, repo: str, sandbox_id: str, run_id: str) -> SandboxGrant:
         return self._signer.sign(repo=repo, sandbox_id=sandbox_id, run_id=run_id, ttl_seconds=self._ttl)
 
-    def activate(self, ctx: TaskContext) -> AbstractContextManager[None]:
-        # The task context is keyed on the Workflows app, so any agent's capability activates it for all of them.
-        return next(iter(self.workflows.values())).activate(ctx)
+    @contextmanager
+    def activate(self, ctx: TaskContext) -> Generator[None]:
+        """Let agent runs inside the entry task `ctx` chain their operations.
+
+        Entry tasks register with `app.task` in every mode, so they activate the context through
+        `RenderWorkflows.activate`, the integration's adapter hook, for each agent the task may run.
+        """
+        with ExitStack() as stack:
+            for workflows in self.workflows.values():
+                stack.enter_context(workflows.activate(ctx))
+            yield
 
 
-def production(app: Workflows) -> DurableAgents:
+def production(app: Workflows) -> RenderWorkflowsAgents:
     from factory.config import get_config
     from factory.workflows.spend_store import LazyPostgresSpendStore
 
     config = get_config()
-    return DurableAgents(
+    return RenderWorkflowsAgents(
         app,
         signer=GrantSigner.from_environment(),
         spend=config.spend,
