@@ -10,8 +10,8 @@
    tools.
 3. Add Pydantic AI Harness capabilities in `factory/agents/tools.py`. A capability that reads or writes files through
    the workspace (such as `FileSystem`, `ToolOutputLimits` spills, or `Memory` on a workspace store) needs a
-   filesystem-capable backend, which neither sandbox backend is (both refuse host file copies); add a `fileops.py`
-   operation instead.
+   filesystem-capable backend, which neither sandbox backend deliberately is (both are commands-only); add a
+   `fileops.py` operation instead.
 4. Add scripted-model tests in `tests/test_agents.py` for valid output, refused tool calls, turn limits, and the
    exact tools the agent is offered. The `LocalSandbox` there runs the real helper and shell locally.
 5. Call the agent from a stage in `factory/stages/`. For a new task, define it with `define_github_task` in a module

@@ -12,7 +12,6 @@ from pydantic_ai.workspaces import (
     Workspace,
     WorkspaceBackend,
     WorkspaceCommand,
-    WorkspaceError,
     WorkspaceRef,
 )
 from pydantic_ai_harness.render_sandbox import RenderSandbox, RenderSandboxBackend
@@ -25,16 +24,25 @@ AS_RUNNER = f"{APP_DIR}/as-runner.sh"
 # The harness supervisor's own deadline sits past `timeout --kill-after`, so the in-sandbox limit fires first and
 # reports exit 124 the way the legacy backend does.
 SUPERVISOR_SLACK_SECONDS = 10
-_NO_HOST_FILES = "factory sandboxes don't copy files through the host: file tools use sandbox/fileops.py as the runner"
 
 
-class RunnerSandboxBackend(RenderSandboxBackend):
-    """Harness `RenderSandboxBackend` that runs every agent command as the unprivileged runner.
+class RunnerWorkspace:
+    """A commands-only workspace that runs every command as the runner through the harness's Render backend.
 
-    Each command is wrapped exactly as the legacy backend wraps it (`timeout --kill-after`, 30-minute cap) and
-    launched through `as-runner.sh`, which drops to the `factory` user under `env -i`. The harness's own supervisor
-    and working-directory probe still run as the exec user; they carry no agent input.
+    Commands are wrapped exactly as the legacy `SandboxWorkspace` wraps them and launched through `as-runner.sh`,
+    which drops to the `factory` user under `env -i`. Commands-only on purpose: Pydantic AI builds any file
+    operation from `run`, so none reaches the harness's own file transfer, which runs as the exec user (root).
     """
+
+    def __init__(self, sandbox: RenderSandboxBackend) -> None:
+        self._sandbox = sandbox
+
+    @property
+    def ref(self) -> WorkspaceRef | None:
+        return self._sandbox.ref
+
+    async def working_dir(self) -> str:
+        return await self._sandbox.working_dir()
 
     async def run(
         self,
@@ -45,28 +53,20 @@ class RunnerSandboxBackend(RenderSandboxBackend):
         timeout: float | None = None,  # noqa: ASYNC109
     ) -> CommandResult:
         limited, seconds = limited_command(command, shell=shell, env=env, timeout=timeout)
-        return await self.launch(
+        # `env` is already in `limited`; the harness gets none, so nothing from the host enters the sandbox.
+        return await self._sandbox.run(
             ["bash", AS_RUNNER, "bash", "-c", limited],
             timeout=seconds + KILL_GRACE_SECONDS + SUPERVISOR_SLACK_SECONDS,
         )
-
-    async def launch(self, argv: list[str], *, timeout: float) -> CommandResult:  # noqa: ASYNC109
-        """Send the wrapped argv through the harness (no env: nothing from the host enters the sandbox)."""
-        return await super().run(argv, timeout=timeout)
-
-    async def read_bytes(self, path: str) -> bytes:
-        raise WorkspaceError(_NO_HOST_FILES)
-
-    async def write_bytes(self, path: str, data: bytes) -> None:
-        raise WorkspaceError(_NO_HOST_FILES)
 
 
 @dataclass(kw_only=True)
 class FactorySandbox(RenderSandbox[AgentDeps]):
     """Attach-only `RenderSandbox`: a run without a factory-opened sandbox ref gets no workspace and fails closed.
 
-    The factory creates every sandbox itself (snapshot, egress allow-list, sandbox group, credential scrub), so this
-    capability never creates one. Repository files carry `authority='none'`: nobody on the factory's side wrote them.
+    The factory creates every sandbox itself (snapshot, egress allow-list, sandbox group, credential scrub), which
+    `RenderSandbox` can't, so this capability never creates one. Repository files carry `authority='none'`: nobody
+    on the factory's side wrote them.
     """
 
     allow_internet_access: bool = False
@@ -79,14 +79,8 @@ class FactorySandbox(RenderSandbox[AgentDeps]):
         super().__post_init__()
 
     def get_workspace(self, ctx: RunContext[AgentDeps], *, ref: WorkspaceRef | None) -> WorkspaceBackend | None:
+        # Without a ref the base class would create a sandbox; with one it would run commands as the exec user.
         if ref is None or ref.provider != "render":
             return None
-        backend = self.attach(ctx, ref)
-        return AuthorityWorkspace(Workspace(backend), authority=self.authority, path_authority=self.path_authority)
-
-    def attach(self, ctx: RunContext[AgentDeps], ref: WorkspaceRef) -> RunnerSandboxBackend:
-        del ctx
-        return RunnerSandboxBackend(client=self.client, ref=ref, allow_internet_access=False, working_dir=REPO_DIR)
-
-    def backend(self, ref: WorkspaceRef) -> RenderSandboxBackend:
-        return RunnerSandboxBackend(client=self.client, ref=ref, allow_internet_access=False, working_dir=REPO_DIR)
+        workspace = Workspace(RunnerWorkspace(self.backend(ref)))
+        return AuthorityWorkspace(workspace, authority=self.authority, path_authority=self.path_authority)
