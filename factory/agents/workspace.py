@@ -18,13 +18,17 @@ def limited_command(
 
     Both sandbox backends run this text as the runner, so commands behave the same in every execution mode.
     """
-    text = (
-        " ".join(shq(part) for part in command) if not isinstance(command, str) else command if shell else shq(command)
-    )
+    text = _command_text(command, shell=shell)
     if env:
         text = f"export {' '.join(f'{key}={shq(value)}' for key, value in sorted(env.items()))}\n{text}"
     seconds = min(timeout or DEFAULT_COMMAND_SECONDS, MAX_COMMAND_SECONDS)
     return f"timeout --kill-after={KILL_GRACE_SECONDS}s {seconds:g} bash -c {shq(text)}", seconds
+
+
+def _command_text(command: WorkspaceCommand, *, shell: bool) -> str:
+    if not isinstance(command, str):
+        return " ".join(shq(part) for part in command)
+    return command if shell else shq(command)
 
 
 class SandboxWorkspace:

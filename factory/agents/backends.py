@@ -1,25 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import Protocol
 
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.workspaces import WorkspaceBackend, WorkspaceRef
 
+from factory.agents.harness_sandbox import FactorySandbox
 from factory.agents.tools import AgentDeps
 from factory.agents.workspace import SandboxWorkspace
 from factory.execution import ExecutionSettings, execution_settings
 from factory.sandbox import Sandbox
 
-if TYPE_CHECKING:
-    from factory.agents.harness_sandbox import FactorySandbox
-
 
 class SandboxBackend(Protocol):
     """How an agent run reaches the sandbox the factory opened for it."""
-
-    @property
-    def name(self) -> Literal["legacy", "harness"]: ...
 
     def capabilities(self) -> Sequence[AbstractCapability[AgentDeps]]: ...
 
@@ -28,8 +23,6 @@ class SandboxBackend(Protocol):
 
 class LegacyBackend:
     """`SandboxWorkspace` over the factory's own Sandbox client (the default)."""
-
-    name: Literal["legacy"] = "legacy"
 
     def capabilities(self) -> Sequence[AbstractCapability[AgentDeps]]:
         return ()
@@ -41,14 +34,8 @@ class LegacyBackend:
 class HarnessBackend:
     """Pydantic AI Harness `RenderSandbox`, attached by ref to the sandbox the factory opened."""
 
-    name: Literal["harness"] = "harness"
-
     def __init__(self, sandbox: FactorySandbox | None = None) -> None:
-        if sandbox is None:
-            from factory.agents.harness_sandbox import FactorySandbox
-
-            sandbox = FactorySandbox()
-        self.sandbox = sandbox
+        self.sandbox = sandbox if sandbox is not None else FactorySandbox()
 
     def capabilities(self) -> Sequence[AbstractCapability[AgentDeps]]:
         return (self.sandbox,)
