@@ -128,9 +128,6 @@ def _listing(lines: list[str], truncated: bool, empty: str) -> str:
     return f"{text}\n[results truncated; narrow the path or pattern]" if truncated else text
 
 
-READ_ONLY_FILE_TOOLS = ("read_file", "list_files", "grep")
-
-
 def file_tools(*, writes: bool) -> FunctionToolset[AgentDeps]:
     """The fileops tools. Read-only ones are `durable=False`: under the workflows runtime they run in the agent's
     own task instead of each starting a chained task (elsewhere the flag has no effect)."""
