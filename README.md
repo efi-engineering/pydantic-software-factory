@@ -13,13 +13,10 @@ team needs.
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/render-examples/pydantic-software-factory)
 
 > [!IMPORTANT]
-> The button only creates the Blueprint's resources. Follow the [setup runbook](docs/runbooks/setup.md) before you
-> apply the Blueprint: fork this repository, add your repositories to `factory_config.py`, and create the sandbox
-> group and the two environment groups the Blueprint expects (`uv run setup-render`). As linked, the button deploys
-> this repository, so point its `repo=` at your fork. The Blueprint creates a paid Postgres database. After applying
-> it, link the database to Workflows (`uv run setup-render --link-database --apply`), register the GitHub App
-> (`uv run setup-app`) and add its secrets to the groups, create labels (`uv run setup-github`), and run
-> `uv run doctor --remote`. See [Configuration](docs/configuration.md) for every setting and secret.
+> The button only creates the Blueprint's resources, including a paid Postgres database. As linked, it deploys this
+> repository, so point its `repo=` at your fork. Follow the [setup runbook](docs/runbooks/setup.md) before you apply
+> the Blueprint: it configures your fork, creates the sandbox and environment groups the Blueprint expects, and lists
+> the steps after applying it.
 
 ## How it works
 
@@ -83,13 +80,10 @@ Only people with `minimum_permission` on the repository (`write` by default) can
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/render-examples/pydantic-software-factory)
 
 > [!IMPORTANT]
-> The button only creates the Blueprint's resources. Follow the [setup runbook](docs/runbooks/setup.md) before you
-> apply the Blueprint: fork this repository, add your repositories to `factory_config.py`, and create the sandbox
-> group and the two environment groups the Blueprint expects (`uv run setup-render`). As linked, the button deploys
-> this repository, so point its `repo=` at your fork. The Blueprint creates a paid Postgres database. After applying
-> it, link the database to Workflows (`uv run setup-render --link-database --apply`), register the GitHub App
-> (`uv run setup-app`) and add its secrets to the groups, create labels (`uv run setup-github`), and run
-> `uv run doctor --remote`. See [Configuration](docs/configuration.md) for every setting and secret.
+> The button only creates the Blueprint's resources, including a paid Postgres database. As linked, it deploys this
+> repository, so point its `repo=` at your fork. Follow the [setup runbook](docs/runbooks/setup.md) before you apply
+> the Blueprint: it configures your fork, creates the sandbox and environment groups the Blueprint expects, and lists
+> the steps after applying it.
 
 You need a fork of this repository, a Render workspace with Sandboxes access, a Render API key, a model API key with a provider-side spend limit, admin access to each target repository, Python 3.11+, and [uv](https://docs.astral.sh/uv/).
 
