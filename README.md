@@ -75,8 +75,7 @@ The [setup runbook](docs/runbooks/setup.md) walks through each step. Every comma
 `--apply` option, and none of them deploys:
 
 1. **Configure your fork.** Add your repositories to `factory_config.py` (it ships configured for this repository
-   itself), then run `uv sync --locked`,
-   `uv run preflight`, and `make check`.
+   itself), then run `uv sync --locked`, `uv run preflight`, and `make check`.
 2. **Apply the Blueprint.** [`render.yaml`](render.yaml) creates `py-factory-gateway` (Starter web service),
    `py-factory-workflows` (Workflows), `py-factory-db` (Basic-256mb Postgres), and both environment groups. Then
    give Workflows the database: `uv run setup-render --link-database --apply`.
@@ -95,7 +94,6 @@ Sandbox and model usage are billed separately from the services.
 Each repository is an `OWNER/NAME` entry in [`factory_config.py`](factory_config.py). The shipped entry is this
 repository, `render-examples/pydantic-software-factory`, so an unmodified deployment works on its own code: installing
 the GitHub App there makes the factory open pull requests against itself. Replace or extend it in your fork.
-
 
 | Setting | Required | What it does |
 |---|---|---|
