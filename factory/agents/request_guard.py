@@ -13,13 +13,13 @@ expired) is refused once a budget is spent, but its own cost is not counted.
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 import logfire
 from pydantic_ai import RunContext
-from pydantic_ai._run_context import get_current_run_context  # pyright: ignore[reportPrivateUsage]
+from pydantic_ai._run_context import get_current_run_context
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
@@ -62,6 +62,9 @@ class GuardedModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
+        # `Model.request` takes no run context and `get_wrapper_model` gets none either, so the only way to reach
+        # the deps here is Pydantic AI's private accessor, which its own Temporal model uses the same way. The durable
+        # unit sets it before the wrapper runs; a missing context fails closed in `admit`.
         ctx = await self._guard.admit(get_current_run_context())
         with _baggage(ctx):
             return await super().request(messages, model_settings, model_request_parameters)
@@ -82,7 +85,7 @@ class GuardedModel(WrapperModel):
                 yield response
 
 
-def _baggage(ctx: RunContext[AgentDeps]) -> Any:
+def _baggage(ctx: RunContext[AgentDeps]) -> AbstractContextManager[None]:
     """Tag spans under a chained request with the factory run, so separate traces can be joined on it."""
     metadata: dict[str, Any] = ctx.metadata if isinstance(ctx.metadata, dict) else {}
     values = {key: str(metadata[key]) for key in ("factory.run_id", "factory.trace_id") if metadata.get(key)}
