@@ -17,7 +17,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RunUsage
 from pydantic_ai.workspaces import Workspace, WorkspaceRef
 from pydantic_ai_harness.spend_limits import InMemorySpendStore
-from render import Workflows
+from render.workflows import TaskDefinition
 from render.workflows.context import TaskRunMetadata
 
 from factory.agents.errors import AgentError
@@ -28,6 +28,7 @@ from factory.agents.tools import AgentDeps
 from factory.config_model import SpendSettings
 from factory.events import EventIds
 from factory.workflows.durable_agents import DurableAgents
+from tests.fakes import RecordingWorkflows
 from tests.test_agents import IMPLEMENTATION, OUTPUTS, TRIAGE_OUTPUT, LocalFactorySandbox, LocalSandbox
 
 KEY = b"k" * 32
@@ -46,8 +47,7 @@ class Clock:
 class FakeTaskContext:
     """Runs a chained task's registered function in-process, JSON round-tripping its input and result."""
 
-    def __init__(self, app: Workflows, log: list[tuple[str, list[Any]]], run_id: str = "trn-root") -> None:
-        self._app = app
+    def __init__(self, log: list[tuple[str, list[Any]]], run_id: str = "trn-root") -> None:
         self._log = log
         self._metadata = TaskRunMetadata(task_run_id=run_id, root_task_run_id="trn-root")
 
@@ -55,17 +55,17 @@ class FakeTaskContext:
     def metadata(self) -> TaskRunMetadata:
         return self._metadata
 
-    async def run(self, task: Any, *args: Any, **kwargs: Any) -> Any:
+    async def run(self, task: TaskDefinition[..., Any], *args: Any, **kwargs: Any) -> Any:
         assert not kwargs
         wire = json.loads(json.dumps(list(args)))
         self._log.append((task.name, copy.deepcopy(wire)))
-        child = FakeTaskContext(self._app, self._log, run_id=f"trn-{len(self._log)}")
-        return json.loads(json.dumps(await registered(self._app, task.name)(child, *wire)))
+        child = FakeTaskContext(self._log, run_id=f"trn-{len(self._log)}")
+        return json.loads(json.dumps(await task.func(child, *wire)))  # type: ignore[arg-type]
 
 
-def registered(app: Workflows, name: str) -> Callable[..., Any]:
-    task: Any = app._registry._tasks[name]
-    return cast(Callable[..., Any], task.func)
+def registered(app: RecordingWorkflows, name: str) -> Callable[..., Any]:
+    """The function Render would run for a direct start of task `name`."""
+    return cast(Callable[..., Any], app.registered[name].definition.func)
 
 
 class Harness:
@@ -73,7 +73,7 @@ class Harness:
         (tmp_path / "repo" / "src").mkdir(parents=True)
         (tmp_path / "repo" / "src" / "app.py").write_text("def greet():\n    return 'hello'\n")
         self.local = LocalSandbox(tmp_path / "repo")
-        self.app = Workflows()
+        self.app = RecordingWorkflows()
         self.clock = Clock()
         self.signer = GrantSigner(KEY, clock=self.clock)
         self.store = InMemorySpendStore()
@@ -103,7 +103,7 @@ class Harness:
             sandbox=sandbox,
         )
         self.log: list[tuple[str, list[Any]]] = []
-        self.root = FakeTaskContext(self.app, self.log)
+        self.root = FakeTaskContext(self.log)
 
     async def run(self, agent: Any, message: str) -> Any:
         with self.durable.activate(self.root):  # type: ignore[arg-type]

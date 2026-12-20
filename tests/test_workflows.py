@@ -283,13 +283,17 @@ GENERATED_PER_AGENT = [
     "model.request",
     "model.request_stream",
 ]
+# Imports the worker with `render.Workflows` swapped for the recorder, so every task it registers is listed.
 _REGISTRY = """
 import json, sys
+import render
+from tests.fakes import RecordingWorkflows
+render.Workflows = RecordingWorkflows
 import factory.workflows.app
 app = sys.modules["factory.workflows.app"].app
 print(json.dumps({
-    "tasks": {name: [t.options.retry.max_retries if t.options.retry else None, t.options.timeout_seconds]
-              for name, t in app._registry._tasks.items()},
+    "tasks": {name: [t.retry.max_retries if t.retry else None, t.timeout_seconds]
+              for name, t in app.registered.items()},
     "render": "pydantic_ai_harness.render" in sys.modules,
 }))
 """
