@@ -43,13 +43,14 @@ routes a chained run started by an older deploy is unverified.
 
 `factory/agents/harness_sandbox.py` holds two classes:
 
-- `FactorySandbox`, a `RenderSandbox` capability in attach-only mode. A run without a factory sandbox ref gets no
-  workspace, so a tool call fails closed with `WorkspaceUnavailableError`; it never creates a sandbox. It allows no
-  internet access, sends no environment, and marks repository files `authority='none'` (nobody on the factory's side
-  wrote them).
-- `RunnerSandboxBackend`, the harness backend with every command wrapped exactly as the legacy backend wraps it and
-  launched through `as-runner.sh`. Host file copies (`read_bytes`/`write_bytes`, which would write as root) are
-  refused.
+- `FactorySandbox`, the harness `RenderSandbox` capability in attach-only mode. It overrides only `get_workspace`: a
+  run without a factory sandbox ref gets no workspace, so a tool call fails closed with `WorkspaceUnavailableError`
+  and no sandbox is created. A ref attaches through `RenderSandbox.backend(ref)`. It allows no internet access, sends
+  no environment, and marks repository files `authority='none'` (nobody on the factory's side wrote them).
+- `RunnerWorkspace`, a commands-only workspace around that harness `RenderSandboxBackend`. It wraps every command
+  exactly as the legacy backend does and launches it through `as-runner.sh`. Being commands-only (like
+  `SandboxWorkspace`), any file operation Pydantic AI builds runs as runner commands too; the harness's own file
+  transfer, which runs as root, is never reached.
 
 Consequences of opting in:
 
@@ -91,8 +92,9 @@ a workflow or a task (see [Render API keys](configuration.md#render-api-keys)). 
 - **Signed sandbox grants.** Each agent run gets a grant in its JSON deps: an HMAC-SHA256 over the repository, sandbox
   ID, run ID and expiry (the sandbox lifetime, `sandbox.timeout_seconds`) keyed with `FACTORY_SANDBOX_SIGNING_KEY`.
   Every chained task decodes the deps through a type that verifies the grant, so a task started without a valid one
-  fails as an invalid request before it runs. The sandbox backend checks the grant against the sandbox ref at attach
-  and again before every command and file operation (constant-time compare, expiry), failing closed.
+  fails as an invalid request before it runs. `FactorySandbox` checks the grant against the sandbox ref at attach, and
+  `RunnerWorkspace` again before every command, which every file operation is built from (constant-time compare,
+  expiry), failing closed.
 - **Model requests.** A guard wraps the model inside `<agent>__model.request`: without a valid grant, or with a spend
   budget already exhausted, the provider is never called.
 - **Least-privilege gateway key.** Give the gateway its own key (`RENDER_GATEWAY_API_KEY` in `.env`) with only "Run

@@ -7,27 +7,26 @@ import shlex
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
 import pytest
-from pydantic_ai import RunContext
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.anthropic import AnthropicModelName
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-from pydantic_ai.workspaces import CommandResult, Workspace, WorkspaceRef
+from pydantic_ai.workspaces import CommandResult, Workspace, WorkspaceCommand, WorkspaceRef
+from pydantic_ai_harness.render_sandbox import RenderSandboxBackend
 
 from factory.agents.backends import HarnessBackend, LegacyBackend, SandboxBackend
 from factory.agents.errors import AgentError
 from factory.agents.files import FILEOPS, INLINE_ARGV_BYTES, FileOpRefused, SandboxFiles
 from factory.agents.grants import GrantSigner
 from factory.agents.harness_sandbox import AS_RUNNER as HARNESS_AS_RUNNER
-from factory.agents.harness_sandbox import FactorySandbox, RunnerSandboxBackend
+from factory.agents.harness_sandbox import FactorySandbox, RunnerWorkspace
 from factory.agents.registry import AGENTS, IMPLEMENTER, PR_REVIEWER, SPEC_WRITER, TRIAGE
 from factory.agents.run import run_agent
-from factory.agents.tools import AgentDeps
 from factory.agents.workspace import (
     DEFAULT_COMMAND_SECONDS,
     KILL_GRACE_SECONDS,
@@ -101,22 +100,30 @@ class LocalSandbox:
         return None
 
 
-class LocalHarnessBackend(RunnerSandboxBackend):
-    """The real `RunnerSandboxBackend` wrapping, with the harness's Render launch replaced by a local exec."""
+class LocalRenderBackend(RenderSandboxBackend):
+    """The harness's Render backend with its Render calls replaced by a local exec of the argv it is given."""
 
     def __init__(self, local: LocalSandbox, ref: WorkspaceRef) -> None:
         super().__init__(ref=ref, allow_internet_access=False, working_dir=REPO_DIR)
         self.local = local
-        self.launches: list[tuple[list[str], float]] = []
+        self.launches: list[tuple[list[str], float | None]] = []
 
     async def working_dir(self) -> str:
-        self._check()
         return REPO_DIR
 
-    async def launch(self, argv: list[str], *, timeout: float) -> CommandResult:  # noqa: ASYNC109
-        self.launches.append((argv, timeout))
-        assert argv[:4] == ["bash", HARNESS_AS_RUNNER, "bash", "-c"]
-        result = await self.local.exec(argv[4], timeout_seconds=timeout, as_runner=True)
+    async def run(
+        self,
+        command: WorkspaceCommand,
+        *,
+        shell: bool = False,
+        env: Mapping[str, str] | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> CommandResult:
+        assert isinstance(command, list)
+        assert (shell, env) == (False, None)
+        self.launches.append((command, timeout))
+        assert command[:4] == ["bash", HARNESS_AS_RUNNER, "bash", "-c"]
+        result = await self.local.exec(command[4], timeout_seconds=timeout, as_runner=True)
         return CommandResult(exit_code=result.exit_code, stdout=result.stdout, stderr=result.stderr)
 
 
@@ -124,11 +131,11 @@ class LocalFactorySandbox(FactorySandbox):
     def __init__(self, local: LocalSandbox, signer: GrantSigner | None = None) -> None:
         super().__init__(signer=signer)
         self.local = local
-        self.attached: list[LocalHarnessBackend] = []
+        self.attached: list[LocalRenderBackend] = []
 
-    def attach(self, ctx: RunContext[AgentDeps], ref: WorkspaceRef) -> RunnerSandboxBackend:
+    def backend(self, ref: WorkspaceRef) -> RenderSandboxBackend:
         assert ref == WorkspaceRef(provider="render", id=self.local.id)
-        backend = LocalHarnessBackend(self.local, ref)
+        backend = LocalRenderBackend(self.local, ref)
         self.attached.append(backend)
         return backend
 
@@ -394,8 +401,9 @@ async def test_a_command_that_runs_over_its_limit_reports_exit_124(repo: Path) -
 
 def file_workspace(kind: str, sandbox: LocalSandbox) -> Workspace:
     ref = WorkspaceRef(provider="render", id=sandbox.id)
-    backend = SandboxWorkspace(sandbox) if kind == "legacy" else LocalHarnessBackend(sandbox, ref)
-    return Workspace(backend)
+    if kind == "legacy":
+        return Workspace(SandboxWorkspace(sandbox))
+    return Workspace(RunnerWorkspace(LocalRenderBackend(sandbox, ref)))
 
 
 @pytest.mark.parametrize("kind", BACKENDS)
@@ -419,20 +427,20 @@ async def test_large_requests_are_staged_by_the_runner_in_chunks(kind: str, repo
 
 async def test_a_backend_that_refuses_a_long_argument_falls_back_to_staging(repo: Path) -> None:
     sandbox = LocalSandbox(repo)
-    harness = LocalHarnessBackend(sandbox, WorkspaceRef(provider="render", id=sandbox.id))
-    original = harness.launch
+    harness = LocalRenderBackend(sandbox, WorkspaceRef(provider="render", id=sandbox.id))
+    original = harness.run
     refused: list[int] = []
 
-    async def launch(argv: list[str], *, timeout: float) -> CommandResult:  # noqa: ASYNC109
+    async def launch(argv: list[str], *, timeout: float | None = None) -> CommandResult:  # noqa: ASYNC109
         if len(argv[4]) > 52 * 1024:
             refused.append(len(argv[4]))
             raise ValueError("Command and environment exceed the remote exec argument limit")
         return await original(argv, timeout=timeout)
 
-    harness.launch = launch  # type: ignore[method-assign]
+    harness.run = launch  # type: ignore[method-assign]
     content = "y" * 58_000
     assert len(content) < INLINE_ARGV_BYTES
-    await SandboxFiles(Workspace(harness), str(repo)).request("write", path="mid.txt", content=content)
+    await SandboxFiles(Workspace(RunnerWorkspace(harness)), str(repo)).request("write", path="mid.txt", content=content)
     assert refused
     assert (repo / "mid.txt").read_text() == content
     assert "--request-file" in sandbox.calls[-1][0]

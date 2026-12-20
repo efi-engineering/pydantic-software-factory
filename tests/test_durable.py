@@ -11,8 +11,11 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from pydantic_ai import RunContext
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.usage import RunUsage
+from pydantic_ai.workspaces import Workspace, WorkspaceRef
 from pydantic_ai_harness.spend_limits import InMemorySpendStore
 from render import Workflows
 from render.workflows.context import TaskRunMetadata
@@ -221,16 +224,25 @@ async def test_a_replayed_model_request_is_refused_once_a_budget_is_spent(harnes
     assert len(harness.model_calls) == models
 
 
-async def test_the_sandbox_backend_rechecks_the_grant_before_every_operation(harness: Harness) -> None:
+async def test_the_sandbox_workspace_rechecks_the_grant_before_every_operation(harness: Harness) -> None:
     await harness.run(IMPLEMENTER, "implement")
-    [backend, *_] = harness.sandboxes[-1].attached
-    assert backend.guard is not None
-    backend.guard()
+    sandbox = harness.sandboxes[-1]
+    grant = harness.durable.grant(repo=EVENT_IDS.repo, sandbox_id=harness.local.id, run_id=EVENT_IDS.run_id)
+    ctx = RunContext(deps=AgentDeps(repo=EVENT_IDS.repo, grant=grant), model=FunctionModel(_unused), usage=RunUsage())
+    workspace = sandbox.get_workspace(ctx, ref=WorkspaceRef(provider="render", id=harness.local.id))
+    assert isinstance(workspace, Workspace)
+    assert (await workspace.run(["true"])).exit_code == 0
     harness.clock.now += 3601
     with pytest.raises(SandboxGrantError, match="expired"):
-        await backend.run(["true"])
+        await workspace.run(["true"])
     with pytest.raises(SandboxGrantError, match="expired"):
-        await backend.working_dir()
+        await workspace.working_dir()
+    with pytest.raises(SandboxGrantError, match="expired"):
+        sandbox.get_workspace(ctx, ref=WorkspaceRef(provider="render", id=harness.local.id))
+
+
+def _unused(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+    raise AssertionError("no model request expected")
 
 
 async def test_a_spend_limit_in_the_parent_still_maps_to_the_agent_error(tmp_path: Path) -> None:

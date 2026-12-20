@@ -11,14 +11,14 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.workspaces import (
     AuthorityWorkspace,
     CommandResult,
-    WorkspaceError,
+    Workspace,
     WorkspaceRef,
     WorkspaceUnavailableError,
 )
 from pydantic_ai_harness.render_sandbox import RenderSandboxBackend
 
 from factory.agents.backends import HarnessBackend, LegacyBackend, backend_for
-from factory.agents.harness_sandbox import AS_RUNNER, SUPERVISOR_SLACK_SECONDS, FactorySandbox, RunnerSandboxBackend
+from factory.agents.harness_sandbox import AS_RUNNER, SUPERVISOR_SLACK_SECONDS, FactorySandbox, RunnerWorkspace
 from factory.agents.tools import AgentDeps, file_tools
 from factory.agents.workspace import (
     DEFAULT_COMMAND_SECONDS,
@@ -48,9 +48,9 @@ async def test_commands_run_as_the_runner_with_the_legacy_timeout_wrapping(monke
         return CommandResult(exit_code=0, stdout="ok", stderr="")
 
     monkeypatch.setattr(RenderSandboxBackend, "run", fake_run)
-    backend = RunnerSandboxBackend(ref=REF, allow_internet_access=False, working_dir=REPO_DIR)
-    await backend.run("echo $GREETING", shell=True, env={"GREETING": "hi there"}, timeout=99_999)  # noqa: S604
-    await backend.run(["printf", "%s", "a b"])
+    workspace = RunnerWorkspace(FactorySandbox().backend(REF))
+    await workspace.run("echo $GREETING", shell=True, env={"GREETING": "hi there"}, timeout=99_999)  # noqa: S604
+    await workspace.run(["printf", "%s", "a b"])
 
     (first, first_kwargs), (second, second_kwargs) = sent
     assert first[:4] == ["bash", f"{APP_DIR}/as-runner.sh", "bash", "-c"] == second[:4]
@@ -96,12 +96,23 @@ async def test_both_backends_send_the_same_command_text() -> None:
     assert recorder.commands == [limited_command(["ls", "-la"], shell=False, env=None, timeout=12)[0]]
 
 
-async def test_host_file_copies_are_refused() -> None:
-    backend = RunnerSandboxBackend(ref=REF, allow_internet_access=False, working_dir=REPO_DIR)
-    with pytest.raises(WorkspaceError, match="fileops"):
-        await backend.read_bytes(f"{REPO_DIR}/README.md")
-    with pytest.raises(WorkspaceError, match="fileops"):
-        await backend.write_bytes(f"{REPO_DIR}/README.md", b"x")
+async def test_file_operations_are_built_from_runner_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[list[str]] = []
+
+    async def fake_run(self: RenderSandboxBackend, command: list[str], **kwargs: Any) -> CommandResult:
+        sent.append(command)
+        return CommandResult(exit_code=1, stdout="", stderr="")
+
+    async def no_transfer(self: RenderSandboxBackend, *args: Any) -> Any:
+        raise AssertionError("the harness's root file transfer must not be used")
+
+    monkeypatch.setattr(RenderSandboxBackend, "run", fake_run)
+    monkeypatch.setattr(RenderSandboxBackend, "read_bytes", no_transfer)
+    monkeypatch.setattr(RenderSandboxBackend, "write_bytes", no_transfer)
+    workspace = Workspace(RunnerWorkspace(FactorySandbox().backend(REF)))
+    assert not await workspace.exists(f"{REPO_DIR}/README.md")
+    assert sent
+    assert all(command[:2] == ["bash", AS_RUNNER] for command in sent)
 
 
 def test_the_capability_is_attach_only_without_internet_or_env() -> None:
@@ -127,7 +138,7 @@ def test_a_ref_attaches_a_runner_backend_behind_authority_none() -> None:
     assert sandbox.get_workspace(ctx, ref=WorkspaceRef(provider="local", id="/tmp")) is None
     workspace = sandbox.get_workspace(ctx, ref=REF)
     assert isinstance(workspace, AuthorityWorkspace)
-    assert isinstance(workspace.backend, RunnerSandboxBackend)
+    assert isinstance(workspace.backend, RunnerWorkspace)
     assert workspace.backend.ref == REF
 
 

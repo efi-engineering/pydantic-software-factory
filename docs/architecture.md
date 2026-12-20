@@ -50,10 +50,10 @@ and one of two tool sets (`factory/agents/tools.py`):
 The agent stack is pinned exactly in `pyproject.toml`: `pydantic-ai-slim` 2.81.0, `pydantic-ai-harness` 0.81.0 and the
 Render SDK (`render`) 1.15.0. Harness is on 0.x releases, so upgrade them together and rerun `make check`.
 
-All agents also carry Pydantic AI Harness capabilities for long runs: `ClearToolResults`, triggered by a Pydantic AI
-`CompactionThreshold` at 120,000 tokens, keeps old tool output from filling the context window, `DetectLoops` notices repeated calls that make no progress, `RepairToolArguments`
-fixes malformed tool-call JSON, and `SpendLimits` stops an agent once a run, repository, or deployment budget is
-spent. Spend is counted in `py-factory-db`, so every Workflow instance enforces the same budgets (see
+All agents also carry Pydantic AI Harness capabilities for long runs: `ClearToolResults` keeps old tool output from
+filling the context window once a Pydantic AI `CompactionThreshold` of 120,000 tokens is reached, `DetectLoops`
+notices repeated calls that make no progress, `RepairToolArguments` fixes malformed tool-call JSON, and `SpendLimits`
+stops an agent once a run, repository, or deployment budget is spent. Spend is counted in `py-factory-db`, so every Workflow instance enforces the same budgets (see
 [Spend budgets](configuration.md#spend-budgets)).
 
 With `FACTORY_EXECUTION=harness-workflows`, model requests, shell commands and file writes run as chained Render

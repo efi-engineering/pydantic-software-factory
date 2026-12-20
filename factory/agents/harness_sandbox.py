@@ -9,11 +9,9 @@ from pydantic_ai.messages import Authority
 from pydantic_ai.workspaces import (
     AuthorityWorkspace,
     CommandResult,
-    FileEntry,
     Workspace,
     WorkspaceBackend,
     WorkspaceCommand,
-    WorkspaceError,
     WorkspaceRef,
 )
 from pydantic_ai_harness.render_sandbox import RenderSandbox, RenderSandboxBackend
@@ -27,52 +25,36 @@ AS_RUNNER = f"{APP_DIR}/as-runner.sh"
 # The harness supervisor's own deadline sits past `timeout --kill-after`, so the in-sandbox limit fires first and
 # reports exit 124 the way the legacy backend does.
 SUPERVISOR_SLACK_SECONDS = 10
-_NO_HOST_FILES = "factory sandboxes don't copy files through the host: file tools use sandbox/fileops.py as the runner"
-
 
 Guard = Callable[[], None]
 
 
-class RunnerSandboxBackend(RenderSandboxBackend):
-    """Harness `RenderSandboxBackend` that runs every agent command as the unprivileged runner.
+def _allow() -> None:
+    return None
 
-    Each command is wrapped exactly as the legacy backend wraps it (`timeout --kill-after`, 30-minute cap) and
-    launched through `as-runner.sh`, which drops to the `factory` user under `env -i`. The harness's own supervisor
-    and working-directory probe still run as the exec user; they carry no agent input.
 
-    `guard`, when set, runs before every command and file operation and raises to refuse it (the workflows runtime
-    re-verifies the run's signed sandbox grant there, so an expired grant stops a long run's next operation).
+class RunnerWorkspace:
+    """A commands-only workspace that runs every command as the runner through the harness's Render backend.
+
+    Commands are wrapped exactly as the legacy `SandboxWorkspace` wraps them and launched through `as-runner.sh`,
+    which drops to the `factory` user under `env -i`. Commands-only on purpose: Pydantic AI builds any file
+    operation from `run`, so none reaches the harness's own file transfer, which runs as the exec user (root).
+
+    `guard` runs before every operation and raises to refuse it. The workflows runtime re-verifies the run's signed
+    sandbox grant there, so a grant that expires mid-run stops the next operation.
     """
 
-    guard: Guard | None = None
+    def __init__(self, sandbox: RenderSandboxBackend, *, guard: Guard = _allow) -> None:
+        self._sandbox = sandbox
+        self.guard = guard
 
-    def _check(self) -> None:
-        if self.guard is not None:
-            self.guard()
+    @property
+    def ref(self) -> WorkspaceRef | None:
+        return self._sandbox.ref
 
     async def working_dir(self) -> str:
-        self._check()
-        return await super().working_dir()
-
-    async def stat(self, path: str) -> FileEntry:
-        self._check()
-        return await super().stat(path)
-
-    async def list_dir(self, path: str) -> tuple[FileEntry, ...]:
-        self._check()
-        return await super().list_dir(path)
-
-    async def make_dir(self, path: str) -> None:
-        self._check()
-        await super().make_dir(path)
-
-    async def remove(self, path: str) -> None:
-        self._check()
-        await super().remove(path)
-
-    async def exists(self, path: str) -> bool:
-        self._check()
-        return await super().exists(path)
+        self.guard()
+        return await self._sandbox.working_dir()
 
     async def run(
         self,
@@ -82,39 +64,29 @@ class RunnerSandboxBackend(RenderSandboxBackend):
         env: Mapping[str, str] | None = None,
         timeout: float | None = None,  # noqa: ASYNC109
     ) -> CommandResult:
-        self._check()
+        self.guard()
         limited, seconds = limited_command(command, shell=shell, env=env, timeout=timeout)
-        return await self.launch(
+        # `env` is already in `limited`; the harness gets none, so nothing from the host enters the sandbox.
+        return await self._sandbox.run(
             ["bash", AS_RUNNER, "bash", "-c", limited],
             timeout=seconds + KILL_GRACE_SECONDS + SUPERVISOR_SLACK_SECONDS,
         )
-
-    async def launch(self, argv: list[str], *, timeout: float) -> CommandResult:  # noqa: ASYNC109
-        """Send the wrapped argv through the harness (no env: nothing from the host enters the sandbox)."""
-        return await super().run(argv, timeout=timeout)
-
-    async def read_bytes(self, path: str) -> bytes:
-        self._check()
-        raise WorkspaceError(_NO_HOST_FILES)
-
-    async def write_bytes(self, path: str, data: bytes) -> None:
-        self._check()
-        raise WorkspaceError(_NO_HOST_FILES)
 
 
 @dataclass(kw_only=True)
 class FactorySandbox(RenderSandbox[AgentDeps]):
     """Attach-only `RenderSandbox`: a run without a factory-opened sandbox ref gets no workspace and fails closed.
 
-    The factory creates every sandbox itself (snapshot, egress allow-list, sandbox group, credential scrub), so this
-    capability never creates one. Repository files carry `authority='none'`: nobody on the factory's side wrote them.
+    The factory creates every sandbox itself (snapshot, egress allow-list, sandbox group, credential scrub), which
+    `RenderSandbox` can't, so this capability never creates one. Repository files carry `authority='none'`: nobody
+    on the factory's side wrote them.
     """
 
     allow_internet_access: bool = False
     working_dir: str | None = REPO_DIR
     authority: Authority = "none"
     signer: GrantSigner | None = field(default=None, repr=False)
-    """Set under the workflows runtime: every attach must carry a grant signed for this sandbox."""
+    """Set under the workflows runtime: every attach and operation needs a grant signed for this sandbox."""
 
     def __post_init__(self) -> None:
         if self.allow_internet_access or self.env or self.desktop or self.working_dir != REPO_DIR:
@@ -122,24 +94,20 @@ class FactorySandbox(RenderSandbox[AgentDeps]):
         super().__post_init__()
 
     def get_workspace(self, ctx: RunContext[AgentDeps], *, ref: WorkspaceRef | None) -> WorkspaceBackend | None:
+        # Without a ref the base class would create a sandbox; with one it would run commands as the exec user.
         if ref is None or ref.provider != "render":
             return None
-        backend = self.attach(ctx, ref)
+        guard = self._grant_guard(ctx.deps, ref.id)
+        guard()
+        workspace = Workspace(RunnerWorkspace(self.backend(ref), guard=guard))
+        return AuthorityWorkspace(workspace, authority=self.authority, path_authority=self.path_authority)
+
+    def _grant_guard(self, deps: AgentDeps, sandbox_id: str) -> Guard:
         signer = self.signer
-        if signer is not None:
-            repo, grant, sandbox_id = ctx.deps.repo, ctx.deps.grant, ref.id
-            # Fail closed at attach, then again before every operation (the grant may expire mid-run).
+        if signer is None:
+            return _allow
 
-            def guard() -> None:
-                signer.verify(grant, repo=repo, sandbox_id=sandbox_id)
+        def guard() -> None:
+            signer.verify(deps.grant, repo=deps.repo, sandbox_id=sandbox_id)
 
-            guard()
-            backend.guard = guard
-        return AuthorityWorkspace(Workspace(backend), authority=self.authority, path_authority=self.path_authority)
-
-    def attach(self, ctx: RunContext[AgentDeps], ref: WorkspaceRef) -> RunnerSandboxBackend:
-        del ctx
-        return RunnerSandboxBackend(client=self.client, ref=ref, allow_internet_access=False, working_dir=REPO_DIR)
-
-    def backend(self, ref: WorkspaceRef) -> RenderSandboxBackend:
-        return RunnerSandboxBackend(client=self.client, ref=ref, allow_internet_access=False, working_dir=REPO_DIR)
+        return guard
