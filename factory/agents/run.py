@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ValidationError
@@ -45,30 +46,19 @@ async def run_agent(
     definition = get_agent(agent) if isinstance(agent, str) else agent
     if not message:
         raise ValueError("agent message must not be empty")
-    built: Agent[AgentDeps, BaseModel]
-    workspace: WorkspaceBackend | WorkspaceRef
-    metadata: dict[str, Any] | None = None
-    if durable is not None:
-        if model is not None or spend is not None or backend is not None:
-            raise ValueError("durable agents are built at import with their model, spend limits and sandbox")
-        built = durable.agent(definition.id)
-        grant = durable.grant(repo=event_ids.repo, sandbox_id=sandbox.id, run_id=event_ids.run_id)
-        deps = AgentDeps(repo=event_ids.repo, grant=grant)
-        workspace = WorkspaceRef(provider="render", id=sandbox.id)
-        metadata = _run_metadata(event_ids)
-    else:
-        chosen = backend or backend_for()
-        built = definition.build(model=model, extra=(*chosen.capabilities(), *((spend,) if spend else ())))
-        deps = AgentDeps(repo=event_ids.repo)
-        workspace = chosen.workspace_for(sandbox)
+    prepared = (
+        _durable_run(definition, event_ids, sandbox, durable, model=model, spend=spend, backend=backend)
+        if durable is not None
+        else _inprocess_run(definition, event_ids, sandbox, model=model, spend=spend, backend=backend)
+    )
     try:
-        result = await built.run(
+        result = await prepared.agent.run(
             message,
-            deps=deps,
+            deps=prepared.deps,
             usage_limits=UsageLimits(request_limit=definition.max_turns),
             timeout=timeout_seconds,
-            workspace=workspace,
-            metadata=metadata,
+            workspace=prepared.workspace,
+            metadata=prepared.metadata,
         )
         output = definition.output_type.model_validate(result.output.model_dump(mode="json", by_alias=True))
     except SpendLimitExceeded as error:
@@ -100,6 +90,49 @@ async def run_agent(
         )
     )
     return output
+
+
+@dataclass(frozen=True)
+class _PreparedRun:
+    agent: Agent[AgentDeps, BaseModel]
+    deps: AgentDeps
+    workspace: WorkspaceBackend | WorkspaceRef
+    metadata: dict[str, Any] | None = None
+
+
+def _inprocess_run(
+    definition: AgentDefinition,
+    event_ids: EventIds,
+    sandbox: Sandbox,
+    *,
+    model: Model | str | None,
+    spend: SpendLimits[AgentDeps] | None,
+    backend: SandboxBackend | None,
+) -> _PreparedRun:
+    chosen = backend or backend_for()
+    agent = definition.build(model=model, extra=(*chosen.capabilities(), *((spend,) if spend else ())))
+    return _PreparedRun(agent, AgentDeps(repo=event_ids.repo), chosen.workspace_for(sandbox))
+
+
+def _durable_run(
+    definition: AgentDefinition,
+    event_ids: EventIds,
+    sandbox: Sandbox,
+    durable: DurableAgents,
+    *,
+    model: Model | str | None,
+    spend: SpendLimits[AgentDeps] | None,
+    backend: SandboxBackend | None,
+) -> _PreparedRun:
+    if model is not None or spend is not None or backend is not None:
+        raise ValueError("durable agents are built at import with their model, spend limits and sandbox")
+    grant = durable.grant(repo=event_ids.repo, sandbox_id=sandbox.id, run_id=event_ids.run_id)
+    return _PreparedRun(
+        durable.agent(definition.id),
+        AgentDeps(repo=event_ids.repo, grant=grant),
+        WorkspaceRef(provider="render", id=sandbox.id),
+        _run_metadata(event_ids),
+    )
 
 
 def _run_metadata(event_ids: EventIds) -> dict[str, Any]:
