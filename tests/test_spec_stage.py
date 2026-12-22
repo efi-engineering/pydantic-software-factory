@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from factory.sandbox import ExecResult
-from factory.schemas import Spec, SpecDraft, SpecNotes
+from factory.schemas import AcceptanceCriterion, Spec, SpecDraft, SpecNotes, SpecValidation
 from factory.stages import spec as spec_stage
 from factory.stages.spec import draft_spec
 
@@ -46,7 +44,7 @@ async def test_draft_spec_lists_files_via_download_not_exec_stdout(monkeypatch: 
                 problem="p",
                 goals=["g"],
                 non_goals=[],
-                acceptance_criteria=[{"id": "AC-1", "text": "ok", "verification": "manual"}],
+                acceptance_criteria=[AcceptanceCriterion(id="AC-1", text="ok", verification="manual")],
                 approach="a",
                 affected_areas=[],
                 test_plan="t",
@@ -57,11 +55,10 @@ async def test_draft_spec_lists_files_via_download_not_exec_stdout(monkeypatch: 
             notes=SpecNotes(findings="f", relevant_paths=[]),
         )
 
-    monkeypatch.setattr(
-        spec_stage,
-        "validate_spec",
-        lambda *_args, **_kwargs: SimpleNamespace(errors=[], warnings=[]),
-    )
+    def fake_validate(*_args: object, **_kwargs: object) -> SpecValidation:
+        return SpecValidation()
+
+    monkeypatch.setattr(spec_stage, "validate_spec", fake_validate)
 
     await draft_spec(writer, sandbox, "msg")
     assert any("git ls-files -z >" in command for command in sandbox.commands)
