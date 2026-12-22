@@ -126,7 +126,12 @@ class FakeApi:
         raise AssertionError("unexpected upload")
 
     async def copy_from(self, sandbox_id: str, remote_path: str, local_path: str | Path) -> str:
-        raise AssertionError("unexpected download")
+        remote = Path(remote_path)
+        if not remote.is_file():
+            raise AssertionError("unexpected download")
+        path = Path(local_path)
+        path.write_bytes(remote.read_bytes())
+        return str(path)
 
     async def terminate(self, sandbox_id: str) -> None:
         self.terminate_calls += 1
@@ -259,7 +264,7 @@ async def test_long_exec_uses_private_detached_transport_and_quotes_command() ->
         ]
 
     api.event_factory = events
-    client = SandboxClient(cast(SandboxApi, api))
+    client = SandboxClient(cast(SandboxApi, api), timings=SandboxTimings(streaming_exec_max_seconds=40))
     sandbox = RenderSandbox("sbx-fake", client)
     hostile = "printf '%s' okay; touch /tmp/should-not-be-a-host-command"
 
@@ -269,7 +274,7 @@ async def test_long_exec_uses_private_detached_transport_and_quotes_command() ->
     assert start_argv[-1] == hostile
     assert result == ExecResult(7, "out\nmore\n", "err\n")
     assert hostile not in api.commands[1:]
-    # detach start, exit probe, stdout tail, stderr tail, cleanup rm
+    # detach start, test -f exit, stdout tail, stderr tail, cleanup rm
     assert len(api.commands) == 5
     assert not detached[0].exists()
 
@@ -357,14 +362,17 @@ class SnapshotApi(FakeApi):
     def events_for(self, command: str) -> list[SandboxExecEvent]:
         if "rev-parse" in command:
             return [SandboxExecOutput("stdout", "a" * 40 + "\n"), SandboxExecExit(0)]
-        if command.startswith("if [ -f"):
-            return [SandboxExecOutput("stdout", "0\n"), SandboxExecExit(0)]
+        if "test -f" in command and "factory-detached" in command:
+            return [SandboxExecExit(0)]
         return [SandboxExecExit(0)]
 
     async def copy_to(self, sandbox_id: str, local_path: str | Path, remote_path: str) -> None:
         return None
 
     async def copy_from(self, sandbox_id: str, remote_path: str, local_path: str | Path) -> str:
+        if remote_path.endswith("/exit"):
+            Path(local_path).write_bytes(b"0\n")
+            return str(local_path)
         assert remote_path.endswith("/manifest.json")
         manifest = {
             "repo": "acme/widget",

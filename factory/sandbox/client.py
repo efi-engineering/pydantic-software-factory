@@ -91,7 +91,7 @@ Clock = Callable[[], float]
 @dataclass(frozen=True)
 class SandboxTimings:
     control_timeout_seconds: float = 30
-    streaming_exec_max_seconds: float = 40
+    streaming_exec_max_seconds: float = 120
     retry_base_seconds: float = 2.0
     retry_max_seconds: float = 10.0
     retry_attempts: int = 5
@@ -377,18 +377,18 @@ class RenderSandbox:
         self._check_execution(execution)
         directory = execution.directory
         exit_path = f"{directory}/exit"
-        # Read the exit code in its own exec. Combining `cat exit` with `tail stdout` in one
-        # command loses the status line when Render truncates large combined output (e.g. git ls-files -z).
-        probe = await self.client.exec(
+        ready = await self.client.exec(
             self.id,
-            f"if [ -f {shq(exit_path)} ]; then cat {shq(exit_path)}; else exit 3; fi",
+            f"test -f {shq(exit_path)}",
             timeout_seconds=self.client.timings.control_timeout_seconds,
         )
-        if probe.exit_code == 3:
+        if ready.exit_code != 0:
             return None
-        status = probe.stdout.strip()
-        if probe.exit_code != 0 or not status.isdigit():
-            raise RuntimeError(f"invalid detached status in {directory}: {probe.stdout[:200]!r}")
+        # Download the tiny exit file instead of cat. Render exec stdout can be truncated or
+        # conflated with large detached stdout (e.g. git ls-files -z).
+        status = (await self.client.download(self.id, exit_path)).decode().strip()
+        if not status.isdigit():
+            raise RuntimeError(f"invalid detached status in {directory}: {status[:200]!r}")
         stdout = await self.client.exec(
             self.id,
             f"tail -c {_OUTPUT_LIMIT} {shq(f'{directory}/stdout')}",
