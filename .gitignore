@@ -5,6 +5,7 @@ __pycache__/
 .ruff_cache/
 .env
 .env.localdev
+env-testing-secrets.txt
 tmp/
 .DS_Store
 presentation.md

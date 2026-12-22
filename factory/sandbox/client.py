@@ -376,19 +376,30 @@ class RenderSandbox:
     async def _poll_detached(self, execution: _DetachedExecution) -> ExecResult | None:
         self._check_execution(execution)
         directory = execution.directory
+        exit_path = f"{directory}/exit"
+        # Read the exit code in its own exec. Combining `cat exit` with `tail stdout` in one
+        # command loses the status line when Render truncates large combined output (e.g. git ls-files -z).
         probe = await self.client.exec(
             self.id,
-            f"if [ -f {shq(f'{directory}/exit')} ]; then cat {shq(f'{directory}/exit')}; "
-            f"tail -c {_OUTPUT_LIMIT} {shq(f'{directory}/stdout')}; "
-            f"tail -c {_OUTPUT_LIMIT} {shq(f'{directory}/stderr')} >&2; else exit 3; fi",
+            f"if [ -f {shq(exit_path)} ]; then cat {shq(exit_path)}; else exit 3; fi",
             timeout_seconds=self.client.timings.control_timeout_seconds,
         )
         if probe.exit_code == 3:
             return None
-        status, _, stdout = probe.stdout.partition("\n")
+        status = probe.stdout.strip()
         if probe.exit_code != 0 or not status.isdigit():
             raise RuntimeError(f"invalid detached status in {directory}: {probe.stdout[:200]!r}")
-        return ExecResult(int(status), stdout, probe.stderr)
+        stdout = await self.client.exec(
+            self.id,
+            f"tail -c {_OUTPUT_LIMIT} {shq(f'{directory}/stdout')}",
+            timeout_seconds=self.client.timings.control_timeout_seconds,
+        )
+        stderr = await self.client.exec(
+            self.id,
+            f"tail -c {_OUTPUT_LIMIT} {shq(f'{directory}/stderr')}",
+            timeout_seconds=self.client.timings.control_timeout_seconds,
+        )
+        return ExecResult(int(status), stdout.stdout, stderr.stdout)
 
     async def _wait_detached(self, execution: _DetachedExecution) -> ExecResult:
         self._check_execution(execution)

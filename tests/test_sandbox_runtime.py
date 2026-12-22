@@ -269,7 +269,8 @@ async def test_long_exec_uses_private_detached_transport_and_quotes_command() ->
     assert start_argv[-1] == hostile
     assert result == ExecResult(7, "out\nmore\n", "err\n")
     assert hostile not in api.commands[1:]
-    assert len(api.commands) == 3
+    # detach start, exit probe, stdout tail, stderr tail, cleanup rm
+    assert len(api.commands) == 5
     assert not detached[0].exists()
 
 
