@@ -6,7 +6,7 @@ from typing import Literal, Protocol, TypedDict
 from factory.format import render_spec, sanitize_inline, truncate
 from factory.github import Issue, IssueComment, SpecMarker, content_hash, render_marker
 from factory.runs import ExpectedFailure, Outcome, StatusLink
-from factory.sandbox import Sandbox
+from factory.sandbox import RUNNER_TMP, Sandbox, shq
 from factory.schemas import SpecDraft, validate_spec
 from factory.stages.thread import CurrentSpec, retry_message
 
@@ -29,12 +29,25 @@ class SpecGitHub(Protocol):
 
 SpecWriter = Callable[[str, SpecSandbox], Awaitable[SpecDraft]]
 
+_LS_FILES_PATH = f"{RUNNER_TMP}/factory-git-ls-files.z"
+
 
 async def draft_spec(writer: SpecWriter, sandbox: SpecSandbox, message: str) -> tuple[SpecDraft, list[str]]:
-    result = await sandbox.exec("git ls-files -z", timeout_seconds=60, as_runner=True)
+    # Large null-delimited output must not flow through exec stdout; Render can truncate it or
+    # confuse detached poll results (draft_spec used to fail in _poll_detached after triage).
+    result = await sandbox.exec(
+        f"git ls-files -z > {shq(_LS_FILES_PATH)}",
+        timeout_seconds=60,
+        as_runner=True,
+    )
     if result.exit_code != 0:
         raise RuntimeError(f"git ls-files exited {result.exit_code}: {result.stderr.strip()[-500:]}")
-    existing = set(filter(None, result.stdout.split("\0")))
+    try:
+        listing = await sandbox.download(_LS_FILES_PATH)
+    finally:
+        await sandbox.exec(f"rm -f {shq(_LS_FILES_PATH)}", timeout_seconds=30, as_runner=True)
+    existing = set(filter(None, listing.split(b"\0")))
+    existing = {path.decode() for path in existing}
     draft = await writer(message, sandbox)
     validation = validate_spec(draft.spec, existing)
     if validation.errors:
