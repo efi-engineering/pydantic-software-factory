@@ -10,16 +10,31 @@ from factory.config_model import (
     TelemetrySettings,
 )
 
+# Repo install/verify run as the sandbox runner; nvm is installed under RUNNER_HOME.
+_NVM_DIR = 'export NVM_DIR="/opt/factory/scratch/home/.nvm"'
+_NVM_USE = f'{_NVM_DIR} && . "$NVM_DIR/nvm.sh"'
+_REPO = "/opt/factory/repo"
+
 CONFIG = FactoryConfig(
     repos={
-        "jacobprall/streamlit-example": RepoConfig(
-            base_branch="master",
+        "efi-engineering/efi-erp": RepoConfig(
+            base_branch="main",
             install=(
-                "uv venv /opt/factory/scratch/home/project-venv && "
-                "uv pip install --python /opt/factory/scratch/home/project-venv/bin/python -r requirements.txt"
+                f'{_NVM_DIR} && ( . "$NVM_DIR/nvm.sh" 2>/dev/null || '
+                f"(curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | bash) ) && "
+                f'. "$NVM_DIR/nvm.sh" && cd {_REPO}/api && nvm install && npm ci && '
+                f"cd {_REPO}/app && nvm install && npm ci"
             ),
-            verify=("/opt/factory/scratch/home/project-venv/bin/python -m py_compile streamlit_app.py",),
-            egress=("pypi.org", "files.pythonhosted.org"),
+            verify=(
+                f'bash -lc "{_NVM_USE} && cd {_REPO}/api && npm test -- --testPathPatterns=agent-setup-check"',
+                f'bash -lc "{_NVM_USE} && cd {_REPO}/app && npm run build"',
+            ),
+            egress=(
+                "registry.npmjs.org",
+                "nodejs.org",
+                "raw.githubusercontent.com",
+                "binaries.prisma.sh",
+            ),
         ),
     },
     labels=Labels(
