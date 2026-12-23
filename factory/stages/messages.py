@@ -11,10 +11,7 @@ from factory.stages.verify_plan import verify_instructions
 def implement_message(repo: RepoContext, issue_number: int, issue_title: str, spec: Spec) -> str:
     verify = verify_instructions(repo.config)
     if not repo.config.verify and repo.config.verify_doc_only is None:
-        verify = (
-            f"{verify}\n\n"
-            "- (none configured: check your work by reading it and running the relevant tests)"
-        )
+        verify = f"{verify}\n\n- (none configured: check your work by reading it and running the relevant tests)"
     return "\n\n".join(
         [
             f"Implement the approved spec for issue #{issue_number} in {repo.full_name}.",
