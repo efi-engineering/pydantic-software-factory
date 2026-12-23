@@ -18,11 +18,20 @@ class _Config(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
+_DEFAULT_DOC_ONLY_EXTENSIONS = (".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc")
+
+
 class RepoConfig(_Config):
     base_branch: str = Field(min_length=1)
     install: str | None = None
     verify: tuple[str, ...]
     egress: tuple[str, ...] | Literal["allow-all"] = ()
+    verify_doc_only: tuple[str, ...] | None = Field(
+        default=None,
+        description="When every changed file is documentation-only, run these commands instead of verify. "
+        "Set to () to skip verification for doc-only changes. Leave unset to always run verify.",
+    )
+    doc_only_extensions: tuple[str, ...] = Field(default=_DEFAULT_DOC_ONLY_EXTENSIONS, min_length=1)
 
 
 class Labels(_Config):

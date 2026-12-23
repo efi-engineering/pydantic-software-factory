@@ -15,6 +15,7 @@ from factory.stages.diff_lines import commentable, pull_diff_lines
 from factory.stages.post import ReviewGitHub, find_review, post_review
 from factory.stages.review_messages import reviewer_message
 from factory.stages.verify import VerifySandbox, run_verify
+from factory.stages.verify_plan import select_verify_commands
 
 
 class ReviewSandbox(VerifySandbox, Sandbox, Protocol):
@@ -66,7 +67,8 @@ async def pr_review_stage(run: Run, task_input: PrReviewInput, deps: PrReviewDep
         await run.track_sandbox(sandbox.id)
         base_ref = await merge_base(sandbox, pull.base_ref)
         await run.report_progress("running the verify commands")
-        verification = await run_verify(sandbox, run.repo.config.verify)
+        paths = [file.filename for file in files]
+        verification = await run_verify(sandbox, select_verify_commands(run.repo.config, paths))
         await run.report_progress("reviewing the pull request")
         review = await deps.run_reviewer(
             reviewer_message(run.repo.full_name, pull, base_ref, files, verification),

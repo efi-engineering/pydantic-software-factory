@@ -23,6 +23,7 @@ from factory.stages.branch import (
 )
 from factory.stages.messages import implement_message, merge_implementation, repair_message
 from factory.stages.verify import VerifyRun, all_passed, failure_summary, run_verify
+from factory.stages.verify_plan import planned_verify_commands
 
 
 class SpecToPrHandoff(TypedDict):
@@ -84,7 +85,8 @@ async def spec_to_pr_stage(run: Run, task_input: SpecToPrInput, deps: SpecToPrDe
         rounds = get_config().limits.repair_rounds
         for repair_round in range(rounds + 1):
             await run.report_progress("running the verify commands")
-            verification = await run_verify(sandbox, run.repo.config.verify)
+            commands = await planned_verify_commands(sandbox, run.repo.config)
+            verification = await run_verify(sandbox, commands)
             if all_passed(verification):
                 break
             if repair_round == rounds:

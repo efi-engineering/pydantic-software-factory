@@ -12,6 +12,8 @@ Each repository is an exact `OWNER/NAME` key in `repos`:
 |---|---|---|
 | `base_branch` | Yes | Branch used for Triage, implementation, and snapshots |
 | `verify` | Yes | Commands that must pass before publishing, and that PR Reviewer runs |
+| `verify_doc_only` | No | When every changed file is documentation-only (see `doc_only_extensions`), run these commands instead of `verify`. Set to `()` to skip verification for doc-only PRs. |
+| `doc_only_extensions` | No | Filename suffixes treated as documentation for `verify_doc_only` |
 | `install` | No | Dependency command, run while the snapshot is built |
 | `egress` | No | Extra hosts the repository's sandboxes may reach, or `"allow-all"` |
 

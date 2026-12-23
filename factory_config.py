@@ -29,6 +29,7 @@ CONFIG = FactoryConfig(
                 f'bash -lc "{_NVM_USE} && cd {_REPO}/api && npm test -- --testPathPatterns=agent-setup-check"',
                 f'bash -lc "{_NVM_USE} && cd {_REPO}/app && npm run build"',
             ),
+            verify_doc_only=(),
             egress=(
                 "registry.npmjs.org",
                 "nodejs.org",
